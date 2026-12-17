@@ -559,7 +559,6 @@ function showAdminLogin() {
 
             <div id="admin-otp-section" style="display:none; margin-top:25px;">
 
-                <hr>
 
                 <h3>OTP Verification</h3>
                 <p class="sub">
@@ -626,6 +625,10 @@ function showAdminLogin() {
 
             toast(response.message || 'OTP sent successfully!');
 
+            // Hide Gmail input and Send OTP button
+            emailForm.style.display = 'none';
+
+            // Show OTP input in its place
             otpSection.style.display = 'block';
 
         } catch (error) {
@@ -659,7 +662,9 @@ function showAdminLogin() {
                 });
 
                 me = response.user;
+
                 topbar();
+                
                 await dashboardPage();
 
                 toast('Administrator login successful!');
