@@ -44,8 +44,8 @@ users: [
     {
         id: 1,
         name: 'ScholarTrack Administrator',
-        email: 'aleniojames1@gmail.com',
-        password: james123,
+        email: 'admin@scholartrack.com',
+        password: adminHash,
         role: 'admin',
         createdAt: new Date().toISOString()
     },
