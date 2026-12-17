@@ -529,17 +529,16 @@ function showAuth(mode) {
 }
 
 // ============================================================
-// ADMIN LOGIN WITH GMAIL OTP
+// 8.1. ADMIN LOGIN WITH OTP
 // ============================================================
 
 function showAdminLogin() {
     main.innerHTML = `
         <div class="form-card">
-            <h1>Administrator Portal</h1>
-
+            <h1>Administrator Login</h1>
             <p class="sub">
-                Secure administrator authentication.
-                Only authorized Gmail accounts can access this portal.
+                Enter your authorized Gmail address to receive
+                your authentication code.
             </p>
 
             <form id="admin-email-form">
@@ -553,10 +552,50 @@ function showAdminLogin() {
                     >
                 </div>
 
-                <button class="btn primary" type="submit">
-                    Send Authentication Code
+                <button class="btn primary" type="submit" id="send-otp-btn">
+                    Send OTP Code
                 </button>
             </form>
+
+            <div id="admin-otp-section" style="display:none; margin-top:25px;">
+
+                <hr>
+
+                <h3>OTP Verification</h3>
+                <p class="sub">
+                    Enter the 6-digit code sent to your Gmail.
+                </p>
+
+                <form id="admin-otp-form">
+                    <div class="field">
+                        <label>OTP Number</label>
+                        <input
+                            type="text"
+                            id="admin-otp"
+                            placeholder="OTP number here"
+                            maxlength="6"
+                            minlength="6"
+                            pattern="[0-9]{6}"
+                            inputmode="numeric"
+                            autocomplete="one-time-code"
+                            required
+                        >
+                    </div>
+
+                    <button class="btn primary" type="submit">
+                        Verify OTP & Login
+                    </button>
+                </form>
+
+                <button
+                    type="button"
+                    class="btn"
+                    id="resend-admin-otp"
+                    style="margin-top:12px;"
+                >
+                    Resend OTP
+                </button>
+            </div>
 
             <p class="switch">
                 <span class="link" onclick="landingPage()">
@@ -566,95 +605,61 @@ function showAdminLogin() {
         </div>
     `;
 
-    document.getElementById('admin-email-form').onsubmit =
+    const emailForm = document.getElementById('admin-email-form');
+    const otpSection = document.getElementById('admin-otp-section');
+
+    async function requestAdminOtp() {
+        const email = document.getElementById('admin-email')
+            .value.trim().toLowerCase();
+
+        if (!email) {
+            toast('Please enter your Gmail address.');
+            return;
+        }
+
+        try {
+            const response = await api('/api/admin/request-otp', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({ email })
+            });
+
+            toast(response.message || 'OTP sent successfully!');
+
+            otpSection.style.display = 'block';
+
+        } catch (error) {
+            toast(error.message);
+        }
+    }
+
+    emailForm.onsubmit = async event => {
+        event.preventDefault();
+        await requestAdminOtp();
+    };
+
+    document.getElementById('resend-admin-otp').onclick =
+        requestAdminOtp;
+
+    document.getElementById('admin-otp-form').onsubmit =
         async event => {
             event.preventDefault();
 
             const email = document.getElementById('admin-email')
                 .value.trim().toLowerCase();
 
-            try {
-                const response = await api('/api/admin/request-otp', {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json'
-                    },
-                    body: JSON.stringify({ email })
-                });
-
-                toast(response.message);
-                showAdminOtpVerification(email);
-
-            } catch (error) {
-                toast(error.message);
-            }
-        };
-}
-
-
-// ============================================================
-// ADMIN OTP VERIFICATION
-// ============================================================
-
-function showAdminOtpVerification(email) {
-    main.innerHTML = `
-        <div class="form-card">
-            <h1>Verify Your Identity</h1>
-
-            <p class="sub">
-                Enter the 6-digit authentication code sent to:
-                <strong>${esc(email)}</strong>
-            </p>
-
-            <form id="admin-otp-form">
-                <div class="field">
-                    <label>Authentication Code</label>
-
-                    <input
-                        type="text"
-                        name="otp"
-                        maxlength="6"
-                        minlength="6"
-                        pattern="[0-9]{6}"
-                        inputmode="numeric"
-                        placeholder="000000"
-                        autocomplete="one-time-code"
-                        required
-                    >
-                </div>
-
-                <button class="btn primary" type="submit">
-                    Verify and Access Dashboard
-                </button>
-            </form>
-
-            <p class="switch">
-                <span class="link" onclick="showAdminLogin()">
-                    Use another Gmail account
-                </span>
-            </p>
-        </div>
-    `;
-
-    document.getElementById('admin-otp-form').onsubmit =
-        async event => {
-            event.preventDefault();
-
-            const otp = event.target.elements.otp.value.trim();
+            const otp = document.getElementById('admin-otp')
+                .value.trim();
 
             try {
                 const response = await api('/api/admin/verify-otp', {
                     method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json'
-                    },
+                    headers: {'Content-Type': 'application/json'},
                     body: JSON.stringify({ email, otp })
                 });
 
                 me = response.user;
-
                 topbar();
-
                 await dashboardPage();
 
                 toast('Administrator login successful!');
@@ -664,6 +669,8 @@ function showAdminOtpVerification(email) {
             }
         };
 }
+
+
 
 // ------------------------------------------------------------
 // 9. LOGOUT
