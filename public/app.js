@@ -555,3 +555,955 @@ async function logout() {
     }
 
 }
+// ============================================================
+// START SCHOLARTRACK APPLICATION
+// ============================================================
+
+document.addEventListener('DOMContentLoaded', () => {
+    init();
+});
+// ============================================================
+// 10. DASHBOARD AND DATA
+// ============================================================
+
+function stat(label, value, icon) {
+    return `
+        <div class="stat">
+            <div class="stat-top">
+                ${esc(label)}
+                <span class="stat-icon">${icon}</span>
+            </div>
+            <strong>${value}</strong>
+        </div>
+    `;
+}
+
+async function loadData() {
+    const results = await Promise.all([
+        api('/api/scholarships'),
+        api('/api/applications'),
+        api('/api/dashboard')
+    ]);
+
+    scholarships = results[0];
+    applications = results[1];
+    dashboard = results[2];
+}
+
+async function dashboardPage() {
+    try {
+        await loadData();
+
+        topbar();
+
+        if (me.role === 'admin') {
+            adminPage();
+        } else {
+            studentPage();
+        }
+
+    } catch (error) {
+        toast(error.message);
+    }
+}
+
+// ============================================================
+// 11. HERO SECTION
+// ============================================================
+
+function hero(title, description) {
+    return `
+        <section class="hero">
+            <div>
+                <div class="eyebrow">SCHOLARTRACK DASHBOARD</div>
+                <h1>${esc(title)}</h1>
+                <p>${esc(description)}</p>
+            </div>
+
+            <div class="hero-mark">✦</div>
+        </section>
+    `;
+}
+
+// ============================================================
+// 12. SCHOLARSHIP CARD
+// ============================================================
+
+function scholarCard(s, canApply = true) {
+
+    const alreadyApplied = applications.some(
+        a => Number(a.scholarshipId) === Number(s.id)
+    );
+
+    return `
+        <article
+            class="card scholarship"
+            data-search="${esc(
+                `${s.title} ${s.provider} ${s.level} ${s.description}`
+                    .toLowerCase()
+            )}"
+        >
+
+            <div class="card-top">
+                <span class="tag">${esc(s.level || 'College')}</span>
+
+                <span class="amount">
+                    ${money(s.amount)}
+                </span>
+            </div>
+
+            <h3>${esc(s.title)}</h3>
+
+            <div class="provider">
+                ${esc(s.provider)}
+            </div>
+
+            <p>${esc(s.description)}</p>
+
+            <div class="meta">
+                <span>📅 Deadline: ${date(s.deadline)}</span>
+                <span>🎓 GPA: ${esc(s.gpa || 0)}+</span>
+            </div>
+
+            ${
+                canApply
+                    ? alreadyApplied
+                        ? `<button class="btn secondary" disabled>
+                               Already Applied
+                           </button>`
+                        : `<button class="btn primary"
+                               onclick="openApply(${Number(s.id)})">
+                               Apply Now →
+                           </button>`
+                    : ''
+            }
+
+        </article>
+    `;
+}
+
+// ============================================================
+// 13. STUDENT DASHBOARD
+// ============================================================
+
+function studentPage() {
+
+    main.innerHTML = `
+        <div class="container">
+
+            ${hero(
+                `Welcome, ${me.name}!`,
+                'Discover scholarships and monitor your applications.'
+            )}
+
+            <div class="stats">
+
+                ${stat(
+                    'Available Scholarships',
+                    dashboard.scholarships,
+                    '✦'
+                )}
+
+                ${stat(
+                    'My Applications',
+                    dashboard.applications,
+                    '📝'
+                )}
+
+                ${stat(
+                    'Under Review',
+                    dashboard.pending,
+                    '⌛'
+                )}
+
+                ${stat(
+                    'Approved',
+                    dashboard.approved,
+                    '✓'
+                )}
+
+            </div>
+
+            <div class="section-head">
+                <div>
+                    <h2>Available Scholarships</h2>
+                    <p>Find opportunities that match your goals.</p>
+                </div>
+            </div>
+
+            <div class="toolbar">
+                <input
+                    id="search"
+                    class="search"
+                    type="search"
+                    placeholder="Search scholarships..."
+                    oninput="filterScholarships()"
+                >
+            </div>
+
+            <div class="grid" id="student-scholarships">
+                ${
+                    scholarships.map(s => scholarCard(s)).join('')
+                    || '<div class="empty">No scholarships available.</div>'
+                }
+            </div>
+
+            <div class="section-head">
+                <div>
+                    <h2>My Applications</h2>
+                    <p>Track your scholarship application status.</p>
+                </div>
+            </div>
+
+            <div class="panel">
+                <div class="table-wrap" id="student-applications">
+                    ${applicationTable(applications, false)}
+                </div>
+            </div>
+
+        </div>
+    `;
+}
+
+
+// ============================================================
+// 14. SCHOLARSHIP SEARCH FILTER
+// ============================================================
+
+function filterScholarships() {
+
+    const search = document
+        .getElementById('search')
+        .value
+        .toLowerCase();
+
+    document.querySelectorAll('.scholarship').forEach(card => {
+
+        const text = card.dataset.search || '';
+
+        card.style.display = text.includes(search)
+            ? 'flex'
+            : 'none';
+
+    });
+}
+
+
+// ============================================================
+// 15. APPLICATION TABLE
+// ============================================================
+
+function applicationTable(list, isAdmin = false) {
+
+    if (!list.length) {
+        return `
+            <div class="empty">
+                <div class="empty-icon">📝</div>
+                No applications found.
+            </div>
+        `;
+    }
+
+    return `
+        <table class="table">
+
+            <thead>
+                <tr>
+                    ${isAdmin ? '<th>Student</th>' : ''}
+                    <th>Scholarship</th>
+                    ${isAdmin ? '<th>Email</th>' : '<th>Submitted</th>'}
+                    <th>Status</th>
+                    <th>Action</th>
+                </tr>
+            </thead>
+
+            <tbody>
+
+                ${list.map(a => {
+
+                    const statusClass = String(a.status || 'Pending')
+                        .replace(/\s+/g, '-');
+
+                    return `
+                        <tr>
+
+                            ${
+                                isAdmin
+                                    ? `<td>${esc(a.student || a.studentName)}</td>`
+                                    : ''
+                            }
+
+                            <td>
+                                ${esc(a.scholarshipTitle)}
+                            </td>
+
+                            <td>
+                                ${
+                                    isAdmin
+                                        ? esc(a.email || '')
+                                        : date(a.submittedAt)
+                                }
+                            </td>
+
+                            <td>
+                                <span class="status ${statusClass}">
+                                    ${esc(a.status)}
+                                </span>
+                            </td>
+
+                            <td>
+                                <button
+                                    class="btn secondary small"
+                                    onclick="viewApplication(${Number(a.id)})"
+                                >
+                                    View
+                                </button>
+
+                                ${
+                                    isAdmin
+                                        ? `<button
+                                            class="btn primary small"
+                                            onclick="reviewApplication(${Number(a.id)})"
+                                          >
+                                            Review
+                                          </button>`
+                                        : ''
+                                }
+
+                            </td>
+
+                        </tr>
+                    `;
+
+                }).join('')}
+
+            </tbody>
+
+        </table>
+    `;
+}
+
+
+// ============================================================
+// 16. ADMIN DASHBOARD
+// ============================================================
+
+function adminPage() {
+
+    main.innerHTML = `
+        <div class="container">
+
+            ${hero(
+                'Administrator Dashboard',
+                'Manage scholarship opportunities and review student applications.'
+            )}
+
+            <div class="stats">
+
+                ${stat(
+                    'Total Scholarships',
+                    dashboard.scholarships,
+                    '✦'
+                )}
+
+                ${stat(
+                    'Total Applications',
+                    dashboard.applications,
+                    '📝'
+                )}
+
+                ${stat(
+                    'Pending Reviews',
+                    dashboard.pending,
+                    '⌛'
+                )}
+
+                ${stat(
+                    'Registered Students',
+                    dashboard.students,
+                    '👥'
+                )}
+
+            </div>
+
+            <div class="section-head">
+                <div>
+                    <h2>Scholarship Management</h2>
+                    <p>Create and manage scholarship opportunities.</p>
+                </div>
+
+                <button
+                    class="btn primary"
+                    onclick="scholarshipModal()"
+                >
+                    + Add Scholarship
+                </button>
+            </div>
+
+            <div class="grid">
+
+                ${
+                    scholarships.map(s => `
+                        <article class="card">
+
+                            <div class="card-top">
+                                <span class="tag">
+                                    ${esc(s.level)}
+                                </span>
+
+                                <span class="amount">
+                                    ${money(s.amount)}
+                                </span>
+                            </div>
+
+                            <h3>${esc(s.title)}</h3>
+
+                            <div class="provider">
+                                ${esc(s.provider)}
+                            </div>
+
+                            <p>${esc(s.description)}</p>
+
+                            <div class="meta">
+                                <span>Deadline: ${date(s.deadline)}</span>
+                            </div>
+
+                            <button
+                                class="btn danger"
+                                onclick="deleteScholarship(${Number(s.id)})"
+                            >
+                                Delete Scholarship
+                            </button>
+
+                        </article>
+                    `).join('')
+                    || '<div class="empty">No scholarships posted.</div>'
+                }
+
+            </div>
+
+            <div class="section-head">
+                <div>
+                    <h2>Student Applications</h2>
+                    <p>Review and update application statuses.</p>
+                </div>
+
+                <select
+                    id="status-filter"
+                    class="search"
+                    onchange="filterApps()"
+                >
+                    <option value="">All Statuses</option>
+                    <option value="Pending">Pending</option>
+                    <option value="Under Review">Under Review</option>
+                    <option value="Approved">Approved</option>
+                    <option value="Rejected">Rejected</option>
+                </select>
+            </div>
+
+            <div class="panel">
+                <div class="table-wrap" id="admin-apps">
+                    ${applicationTable(applications, true)}
+                </div>
+            </div>
+
+        </div>
+    `;
+}
+
+// ============================================================
+// 17. APPLICATION STATUS FILTER
+// ============================================================
+
+function filterApps() {
+
+    const value = document.getElementById('status-filter').value;
+
+    const filtered = applications.filter(a => {
+        return !value || a.status === value;
+    });
+
+    document.getElementById('admin-apps').innerHTML =
+        applicationTable(filtered, true);
+}
+
+
+// ============================================================
+// 18. MODAL FUNCTIONS
+// ============================================================
+
+function modal(content) {
+
+    closeModal();
+
+    document.body.insertAdjacentHTML(
+        'beforeend',
+        `
+            <div
+                class="modal-backdrop"
+                onclick="if(event.target === this) closeModal()"
+            >
+                <div class="modal">
+                    ${content}
+                </div>
+            </div>
+        `
+    );
+}
+
+function closeModal() {
+    document.querySelector('.modal-backdrop')?.remove();
+}
+
+// ============================================================
+// 19. APPLY FOR SCHOLARSHIP
+// ============================================================
+
+function openApply(id) {
+
+    const scholarship = scholarships.find(
+        s => Number(s.id) === Number(id)
+    );
+
+    if (!scholarship) return;
+
+    modal(`
+        <div class="modal-head">
+            <h2>Scholarship Application</h2>
+            <button class="close" onclick="closeModal()">×</button>
+        </div>
+
+        <p class="muted">
+            ${esc(scholarship.title)}
+        </p>
+
+        <form id="apply-form">
+
+            <input
+                type="hidden"
+                name="scholarshipId"
+                value="${Number(id)}"
+            >
+
+            <div class="field">
+                <label>Student Name</label>
+                <input
+                    name="studentName"
+                    value="${esc(me.name)}"
+                    required
+                >
+            </div>
+
+            <div class="field">
+                <label>Course</label>
+                <input
+                    name="course"
+                    placeholder="Enter your course"
+                    required
+                >
+            </div>
+
+            <div class="field">
+                <label>Year Level</label>
+                <select name="yearLevel" required>
+                    <option value="">Select year level</option>
+                    <option>1st Year</option>
+                    <option>2nd Year</option>
+                    <option>3rd Year</option>
+                    <option>4th Year</option>
+                    <option>5th Year</option>
+                </select>
+            </div>
+
+            <div class="field">
+                <label>GPA</label>
+                <input
+                    type="number"
+                    name="gpa"
+                    min="0"
+                    max="100"
+                    step="0.01"
+                    required
+                >
+            </div>
+
+            <div class="field">
+                <label>Supporting Documents</label>
+                <input
+                    type="file"
+                    name="documents"
+                    accept=".pdf,.png,.jpg,.jpeg"
+                    multiple
+                >
+                <div class="hint">
+                    PDF, PNG, JPG, or JPEG. Maximum 5 MB per file.
+                </div>
+            </div>
+
+            <button class="btn primary" type="submit">
+                Submit Application
+            </button>
+
+        </form>
+    `);
+
+    document.getElementById('apply-form').onsubmit = async event => {
+
+        event.preventDefault();
+
+        const formData = new FormData(event.target);
+
+        try {
+
+            await api('/api/applications', {
+                method: 'POST',
+                body: formData
+            });
+
+            closeModal();
+
+            await dashboardPage();
+
+            toast('Your application was submitted successfully.');
+
+        } catch (error) {
+            toast(error.message);
+        }
+
+    };
+}
+
+
+// ============================================================
+// 20. VIEW APPLICATION
+// ============================================================
+
+function viewApplication(id) {
+
+    const application = applications.find(
+        a => Number(a.id) === Number(id)
+    );
+
+    if (!application) return;
+
+    const documents = application.documents || [];
+
+    modal(`
+        <div class="modal-head">
+            <h2>Application Details</h2>
+            <button class="close" onclick="closeModal()">×</button>
+        </div>
+
+        <div class="field">
+            <label>Student Name</label>
+            <p>${esc(application.student || application.studentName)}</p>
+        </div>
+
+        <div class="field">
+            <label>Scholarship</label>
+            <p>${esc(application.scholarshipTitle)}</p>
+        </div>
+
+        <div class="field">
+            <label>Course</label>
+            <p>${esc(application.course)}</p>
+        </div>
+
+        <div class="field">
+            <label>Year Level</label>
+            <p>${esc(application.yearLevel)}</p>
+        </div>
+
+        <div class="field">
+            <label>GPA</label>
+            <p>${esc(application.gpa)}</p>
+        </div>
+
+        <div class="field">
+            <label>Application Status</label>
+            <span class="status ${
+                String(application.status).replace(/\s+/g, '-')
+            }">
+                ${esc(application.status)}
+            </span>
+        </div>
+
+        <div class="field">
+            <label>Admin Note</label>
+            <p>${esc(application.adminNote || 'No remarks yet.')}</p>
+        </div>
+
+        <div class="field">
+            <label>Submitted Documents</label>
+
+            <div class="document-list">
+                ${
+                    documents.length
+                        ? documents.map(doc => `
+                            <a
+                                href="${esc(doc.url)}"
+                                target="_blank"
+                                rel="noopener noreferrer"
+                            >
+                                ${esc(doc.name)}
+                            </a>
+                        `).join('')
+                        : '<p class="muted">No documents submitted.</p>'
+                }
+            </div>
+        </div>
+    `);
+}
+
+// ============================================================
+// 21. ADMIN APPLICATION REVIEW
+// ============================================================
+
+function reviewApplication(id) {
+
+    const application = applications.find(
+        a => Number(a.id) === Number(id)
+    );
+
+    if (!application) return;
+
+    modal(`
+        <div class="modal-head">
+            <h2>Review Application</h2>
+            <button class="close" onclick="closeModal()">×</button>
+        </div>
+
+        <p class="muted">
+            ${esc(application.student || application.studentName)}
+        </p>
+
+        <form id="review-form">
+
+            <div class="field">
+                <label>Application Status</label>
+
+                <select name="status" required>
+                    <option value="Pending">Pending</option>
+                    <option value="Under Review">Under Review</option>
+                    <option value="Approved">Approved</option>
+                    <option value="Rejected">Rejected</option>
+                </select>
+            </div>
+
+            <div class="field">
+                <label>Administrator Remarks</label>
+
+                <textarea
+                    name="adminNote"
+                    maxlength="500"
+                    placeholder="Write your remarks..."
+                >${esc(application.adminNote || '')}</textarea>
+            </div>
+
+            <button class="btn primary" type="submit">
+                Save Review
+            </button>
+
+        </form>
+    `);
+
+    document.getElementById('review-form').elements.status.value =
+        application.status;
+
+    document.getElementById('review-form').onsubmit = async event => {
+
+        event.preventDefault();
+
+        const body = Object.fromEntries(
+            new FormData(event.target)
+        );
+
+        try {
+
+            await api(`/api/applications/${id}/status`, {
+                method: 'PATCH',
+                headers: {
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify(body)
+            });
+
+            closeModal();
+
+            await dashboardPage();
+
+            toast('Application review saved.');
+
+        } catch (error) {
+            toast(error.message);
+        }
+
+    };
+}
+
+
+// ============================================================
+// 22. ADD SCHOLARSHIP
+// ============================================================
+
+function scholarshipModal() {
+
+    modal(`
+        <div class="modal-head">
+            <h2>Add Scholarship</h2>
+            <button class="close" onclick="closeModal()">×</button>
+        </div>
+
+        <form id="sch-form">
+
+            <div class="field">
+                <label>Scholarship Title</label>
+                <input name="title" required>
+            </div>
+
+            <div class="field">
+                <label>Provider</label>
+                <input name="provider" required>
+            </div>
+
+            <div class="field">
+                <label>Amount (PHP)</label>
+                <input type="number" name="amount" min="1" required>
+            </div>
+
+            <div class="field">
+                <label>Education Level</label>
+                <select name="level">
+                    <option>College</option>
+                    <option>Senior High School</option>
+                    <option>Junior High School</option>
+                    <option>Graduate Studies</option>
+                </select>
+            </div>
+
+            <div class="field">
+                <label>Application Deadline</label>
+                <input type="date" name="deadline" required>
+            </div>
+
+            <div class="field">
+                <label>Minimum GPA</label>
+                <input type="number" name="gpa" min="0" max="100">
+            </div>
+
+            <div class="field">
+                <label>Description</label>
+                <textarea name="description" required></textarea>
+            </div>
+
+            <div class="field">
+                <label>Requirements</label>
+                <textarea name="requirements"></textarea>
+            </div>
+
+            <button class="btn primary" type="submit">
+                Publish Scholarship
+            </button>
+
+        </form>
+    `);
+
+    document.getElementById('sch-form').onsubmit = async event => {
+
+        event.preventDefault();
+
+        const body = Object.fromEntries(
+            new FormData(event.target)
+        );
+
+        try {
+
+            await api('/api/scholarships', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify(body)
+            });
+
+            closeModal();
+
+            await dashboardPage();
+
+            toast('Scholarship published.');
+
+        } catch (error) {
+            toast(error.message);
+        }
+
+    };
+}
+
+
+// ============================================================
+// 23. DELETE SCHOLARSHIP
+// ============================================================
+
+async function deleteScholarship(id) {
+
+    if (!confirm('Remove this scholarship listing?')) {
+        return;
+    }
+
+    try {
+
+        await api(`/api/scholarships/${id}`, {
+            method: 'DELETE'
+        });
+
+        await dashboardPage();
+
+        toast('Scholarship removed.');
+
+    } catch (error) {
+        toast(error.message);
+    }
+}
+
+// ============================================================
+// 24. START APPLICATION
+// ============================================================
+
+document.addEventListener('DOMContentLoaded', () => {
+    init();
+});
+
+// ============================================================
+// 25. Hidden ADMIN
+// ============================================================
+
+document.addEventListener('DOMContentLoaded', () => {
+    const adminLogo = document.getElementById('secret-admin-logo');
+
+    let clickCount = 0;
+    let clickTimer;
+
+    if (adminLogo) {
+        adminLogo.addEventListener('click', (event) => {
+            event.preventDefault();
+
+            clickCount++;
+
+            clearTimeout(clickTimer);
+
+            clickTimer = setTimeout(() => {
+                clickCount = 0;
+            }, 2000);
+
+            if (clickCount === 5) {
+                clickCount = 0;
+                clearTimeout(clickTimer);
+
+                toast('Hidden Admin Portal Activated!');
+                showAuth('login');
+            }
+        });
+    }
+
+    init();
+});
