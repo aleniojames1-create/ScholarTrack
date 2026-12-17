@@ -1,3 +1,6 @@
+require('dotenv').config();
+
+
 const express = require('express');
 const session = require('express-session');
 const bcrypt = require('bcryptjs');
@@ -5,8 +8,24 @@ const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
+const nodemailer = require('nodemailer');
 
 const app = express();
+const transporter = nodemailer.createTransport({
+  service: 'gmail',
+  auth: {
+    user: process.env.EMAIL_USER,
+    pass: process.env.EMAIL_APP_PASSWORD
+  }
+});
+
+const AUTHORIZED_ADMINS = (process.env.ADMIN_EMAILS || '')
+  .split(',')
+  .map(email => email.trim().toLowerCase())
+  .filter(Boolean);
+
+// Temporary OTP storage
+const adminOtps = new Map();
 const PORT = process.env.PORT || 3000;
 const DATA_DIR = path.join(__dirname, 'data');
 const UPLOAD_DIR = path.join(__dirname, 'uploads');
@@ -20,15 +39,62 @@ if (!fs.existsSync(DB_FILE)) {
   const adminHash = bcrypt.hashSync('Admin@123', 10);
   const studentHash = bcrypt.hashSync('Student@123', 10);
   writeStore({
-    users: [
-      { id: 1, name: 'ScholarTrack Administrator', email: 'admin@scholartrack.com', password: adminHash, role: 'admin', createdAt: new Date().toISOString() },
-      { id: 2, name: 'Alex Student', email: 'student@example.com', password: studentHash, role: 'student', createdAt: new Date().toISOString() }
-    ],
-    scholarships: [
-      { id: 1, title: 'Academic Excellence Grant', provider: 'ScholarTrack Foundation', amount: 25000, level: 'College', deadline: '2027-03-31', gpa: 90, description: 'For dedicated students with strong academic performance and community involvement.', requirements: 'Latest grades, certificate of enrollment, valid ID' },
-      { id: 2, title: 'Future Leaders Scholarship', provider: 'Youth Development Council', amount: 15000, level: 'College', deadline: '2027-04-15', gpa: 85, description: 'Supports students who demonstrate leadership, service, and financial need.', requirements: 'Latest grades, proof of income, recommendation letter' },
-      { id: 3, title: 'STEM Innovators Award', provider: 'Innovation Partners', amount: 30000, level: 'College', deadline: '2027-05-20', gpa: 88, description: 'For students pursuing science, technology, engineering, or mathematics.', requirements: 'Latest grades, enrollment form, short essay' }
-    ],
+    // Store the default administrator and student accounts.
+users: [
+    {
+        id: 1,
+        name: 'ScholarTrack Administrator',
+        email: 'admin@scholartrack.com',
+        password: adminHash,
+        role: 'admin',
+        createdAt: new Date().toISOString()
+    },
+    {
+        id: 2,
+        name: 'Alex Student',
+        email: 'student@example.com',
+        password: studentHash,
+        role: 'student',
+        createdAt: new Date().toISOString()
+    }
+],
+
+// Store the available scholarship opportunities.
+scholarships: [
+    {
+        id: 1,
+        title: 'Academic Excellence Grant',
+        provider: 'ScholarTrack Foundation',
+        amount: 25000,
+        level: 'College',
+        deadline: '2027-03-31',
+        gpa: 90,
+        description: 'For dedicated students with strong academic performance and community involvement.',
+        requirements: 'Latest grades, certificate of enrollment, valid ID'
+    },
+    {
+        id: 2,
+        title: 'Future Leaders Scholarship',
+        provider: 'Youth Development Council',
+        amount: 15000,
+        level: 'College',
+        deadline: '2027-04-15',
+        gpa: 85,
+        description: 'Supports students who demonstrate leadership, service, and financial need.',
+        requirements: 'Latest grades, proof of income, recommendation letter'
+    },
+    {
+        id: 3,
+        title: 'STEM Innovators Award',
+        provider: 'Innovation Partners',
+        amount: 30000,
+        level: 'College',
+        deadline: '2027-05-20',
+        gpa: 88,
+        description: 'For students pursuing science, technology, engineering, or mathematics.',
+        requirements: 'Latest grades, enrollment form, short essay'
+    }
+],
     applications: [],
     nextUserId: 3,
     nextScholarshipId: 4,
@@ -42,8 +108,13 @@ app.use(session({
   secret: process.env.SESSION_SECRET || 'change-this-scholartrack-session-secret',
   resave: false,
   saveUninitialized: false,
-  cookie: { httpOnly: true, sameSite: 'lax', maxAge: 1000 * 60 * 60 * 8 }
+  cookie: {
+    httpOnly: true,
+    sameSite: 'lax',
+    maxAge: 1000 * 60 * 60 * 24 * 30
+  }
 }));
+
 app.use('/uploads', express.static(UPLOAD_DIR));
 app.use(express.static(path.join(__dirname, 'public')));
 
@@ -74,6 +145,189 @@ function publicUser(user) {
 }
 
 app.get('/api/me', (req, res) => res.json({ user: req.session.user || null }));
+
+// ADMIN OTP REQUEST
+app.post('/api/admin/request-otp', async (req, res) => {
+  try {
+    const email = String(req.body.email || '').trim().toLowerCase();
+
+    if (!email) {
+      return res.status(400).json({
+        error: 'Please enter your authorized Gmail address.'
+      });
+    }
+
+    // Check authorized Gmail
+    if (!AUTHORIZED_ADMINS.includes(email)) {
+      return res.status(403).json({
+        error: 'This Gmail account is not authorized for administrator access.'
+      });
+    }
+
+    const store = readStore();
+
+    const user = store.users.find(
+      u => u.email.toLowerCase() === email && u.role === 'admin'
+    );
+
+    if (!user) {
+      return res.status(403).json({
+        error: 'No administrator account is registered with this Gmail.'
+      });
+    }
+
+    // Prevent repeated OTP requests
+    const existing = adminOtps.get(email);
+
+    if (existing && existing.lastSent > Date.now() - 60000) {
+      return res.status(429).json({
+        error: 'Please wait 60 seconds before requesting another code.'
+      });
+    }
+
+    // Generate a unique 6-digit OTP
+    const otp = crypto.randomInt(100000, 1000000).toString();
+
+    const otpHash = crypto
+      .createHash('sha256')
+      .update(otp)
+      .digest('hex');
+
+    adminOtps.set(email, {
+      hash: otpHash,
+      expires: Date.now() + 5 * 60 * 1000,
+      lastSent: Date.now(),
+      attempts: 0
+    });
+
+    await transporter.sendMail({
+      from: `"ScholarTrack Security" <${process.env.EMAIL_USER}>`,
+      to: email,
+      subject: 'ScholarTrack Admin Authentication Code',
+      text: `Your ScholarTrack administrator authentication code is ${otp}. This code expires in 5 minutes. Do not share it with anyone.`
+    });
+
+    res.json({
+      success: true,
+      message: 'Authentication code sent to your authorized Gmail account.'
+    });
+
+  } catch (error) {
+    console.error('Admin OTP Error:', error);
+
+    res.status(500).json({
+      error: 'Unable to send authentication code. Please try again.'
+    });
+  }
+});
+
+
+// VERIFY ADMIN OTP
+app.post('/api/admin/verify-otp', async (req, res) => {
+  try {
+    const email = String(req.body.email || '').trim().toLowerCase();
+    const otp = String(req.body.otp || '').trim();
+
+    if (!AUTHORIZED_ADMINS.includes(email)) {
+      return res.status(403).json({
+        error: 'Unauthorized administrator account.'
+      });
+    }
+
+    const record = adminOtps.get(email);
+
+    if (!record) {
+      return res.status(400).json({
+        error: 'No active authentication code. Request a new one.'
+      });
+    }
+
+    if (Date.now() > record.expires) {
+      adminOtps.delete(email);
+
+      return res.status(400).json({
+        error: 'Authentication code expired. Request a new one.'
+      });
+    }
+
+    if (record.attempts >= 5) {
+      adminOtps.delete(email);
+
+      return res.status(429).json({
+        error: 'Too many incorrect attempts. Request a new code.'
+      });
+    }
+
+    const submittedHash = crypto
+      .createHash('sha256')
+      .update(otp)
+      .digest('hex');
+
+    const valid =
+      /^[0-9]{6}$/.test(otp) &&
+      crypto.timingSafeEqual(
+        Buffer.from(record.hash, 'hex'),
+        Buffer.from(submittedHash, 'hex')
+      );
+
+    if (!valid) {
+      record.attempts++;
+
+      return res.status(401).json({
+        error: 'Incorrect authentication code.'
+      });
+    }
+
+    // OTP can only be used once
+    adminOtps.delete(email);
+
+    const store = readStore();
+
+    const user = store.users.find(
+      u => u.email.toLowerCase() === email && u.role === 'admin'
+    );
+
+    if (!user) {
+      return res.status(403).json({
+        error: 'Administrator account not found.'
+      });
+    }
+
+    // Regenerate session after successful authentication
+    req.session.regenerate(err => {
+      if (err) {
+        return res.status(500).json({
+          error: 'Unable to create administrator session.'
+        });
+      }
+
+      req.session.user = publicUser(user);
+      req.session.cookie.maxAge = 1000 * 60 * 60 * 24 * 30;
+
+      req.session.save(saveError => {
+        if (saveError) {
+          return res.status(500).json({
+            error: 'Unable to save administrator session.'
+          });
+        }
+
+        res.json({
+          success: true,
+          user: req.session.user,
+          message: 'Administrator authentication successful.'
+        });
+      });
+    });
+
+  } catch (error) {
+    console.error('Admin Verification Error:', error);
+
+    res.status(500).json({
+      error: 'Unable to verify authentication code.'
+    });
+  }
+});
+
 app.post('/api/register', async (req, res) => {
   const { name, email, password } = req.body;
   if (!name || !email || !password || password.length < 8 || !/[A-Z]/.test(password) || !/[0-9]/.test(password) || !/[^A-Za-z0-9]/.test(password)) {
@@ -88,10 +342,46 @@ app.post('/api/register', async (req, res) => {
 });
 app.post('/api/login', async (req, res) => {
   const store = readStore();
-  const user = store.users.find(u => u.email.toLowerCase() === String(req.body.email || '').toLowerCase());
-  if (!user || !(await bcrypt.compare(req.body.password || '', user.password))) return res.status(401).json({ error: 'Incorrect email or password.' });
-  req.session.user = publicUser(user);
-  res.json({ user: req.session.user });
+
+  const user = store.users.find(
+    u => u.email.toLowerCase() ===
+    String(req.body.email || '').trim().toLowerCase()
+  );
+
+  if (!user || !(await bcrypt.compare(req.body.password || '', user.password))) {
+    return res.status(401).json({
+      error: 'Incorrect email or password.'
+    });
+  }
+
+  // Admin must use the separate Gmail OTP authentication
+  if (user.role === 'admin') {
+    return res.status(403).json({
+      error: 'Administrators must use the Admin Portal with Gmail authentication.'
+    });
+  }
+
+  req.session.regenerate(err => {
+    if (err) {
+      return res.status(500).json({
+        error: 'Unable to create session.'
+      });
+    }
+
+    req.session.user = publicUser(user);
+
+    req.session.save(saveError => {
+      if (saveError) {
+        return res.status(500).json({
+          error: 'Unable to save session.'
+        });
+      }
+
+      res.json({
+        user: req.session.user
+      });
+    });
+  });
 });
 app.post('/api/logout', (req, res) => req.session.destroy(() => res.json({ ok: true })));
 

@@ -528,6 +528,142 @@ function showAuth(mode) {
 
 }
 
+// ============================================================
+// ADMIN LOGIN WITH GMAIL OTP
+// ============================================================
+
+function showAdminLogin() {
+    main.innerHTML = `
+        <div class="form-card">
+            <h1>Administrator Portal</h1>
+
+            <p class="sub">
+                Secure administrator authentication.
+                Only authorized Gmail accounts can access this portal.
+            </p>
+
+            <form id="admin-email-form">
+                <div class="field">
+                    <label>Authorized Gmail Address</label>
+                    <input
+                        type="email"
+                        id="admin-email"
+                        placeholder="admin@gmail.com"
+                        required
+                    >
+                </div>
+
+                <button class="btn primary" type="submit">
+                    Send Authentication Code
+                </button>
+            </form>
+
+            <p class="switch">
+                <span class="link" onclick="landingPage()">
+                    ← Back to ScholarTrack
+                </span>
+            </p>
+        </div>
+    `;
+
+    document.getElementById('admin-email-form').onsubmit =
+        async event => {
+            event.preventDefault();
+
+            const email = document.getElementById('admin-email')
+                .value.trim().toLowerCase();
+
+            try {
+                const response = await api('/api/admin/request-otp', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({ email })
+                });
+
+                toast(response.message);
+                showAdminOtpVerification(email);
+
+            } catch (error) {
+                toast(error.message);
+            }
+        };
+}
+
+
+// ============================================================
+// ADMIN OTP VERIFICATION
+// ============================================================
+
+function showAdminOtpVerification(email) {
+    main.innerHTML = `
+        <div class="form-card">
+            <h1>Verify Your Identity</h1>
+
+            <p class="sub">
+                Enter the 6-digit authentication code sent to:
+                <strong>${esc(email)}</strong>
+            </p>
+
+            <form id="admin-otp-form">
+                <div class="field">
+                    <label>Authentication Code</label>
+
+                    <input
+                        type="text"
+                        name="otp"
+                        maxlength="6"
+                        minlength="6"
+                        pattern="[0-9]{6}"
+                        inputmode="numeric"
+                        placeholder="000000"
+                        autocomplete="one-time-code"
+                        required
+                    >
+                </div>
+
+                <button class="btn primary" type="submit">
+                    Verify and Access Dashboard
+                </button>
+            </form>
+
+            <p class="switch">
+                <span class="link" onclick="showAdminLogin()">
+                    Use another Gmail account
+                </span>
+            </p>
+        </div>
+    `;
+
+    document.getElementById('admin-otp-form').onsubmit =
+        async event => {
+            event.preventDefault();
+
+            const otp = event.target.elements.otp.value.trim();
+
+            try {
+                const response = await api('/api/admin/verify-otp', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({ email, otp })
+                });
+
+                me = response.user;
+
+                topbar();
+
+                await dashboardPage();
+
+                toast('Administrator login successful!');
+
+            } catch (error) {
+                toast(error.message);
+            }
+        };
+}
 
 // ------------------------------------------------------------
 // 9. LOGOUT
@@ -1474,36 +1610,71 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 // ============================================================
-// 25. Hidden ADMIN
+// 25. HIDDEN ADMIN PORTAL - 5 CLICKS
 // ============================================================
 
-document.addEventListener('DOMContentLoaded', () => {
+function initializeAdminShortcut() {
+
     const adminLogo = document.getElementById('secret-admin-logo');
+
+    if (!adminLogo) return;
 
     let clickCount = 0;
     let clickTimer;
 
-    if (adminLogo) {
-        adminLogo.addEventListener('click', (event) => {
-            event.preventDefault();
+    adminLogo.addEventListener('click', async event => {
 
-            clickCount++;
+        event.preventDefault();
 
-            clearTimeout(clickTimer);
+        clickCount++;
 
-            clickTimer = setTimeout(() => {
-                clickCount = 0;
-            }, 2000);
+        clearTimeout(clickTimer);
 
-            if (clickCount === 5) {
-                clickCount = 0;
-                clearTimeout(clickTimer);
+        clickTimer = setTimeout(() => {
+            clickCount = 0;
+        }, 2000);
 
-                toast('Hidden Admin Portal Activated!');
-                showAuth('login');
+        if (clickCount !== 5) return;
+
+        clickCount = 0;
+        clearTimeout(clickTimer);
+
+        try {
+
+            const response = await api('/api/me');
+
+            me = response.user;
+
+            if (me && me.role === 'admin') {
+
+                toast('Welcome back, Administrator!');
+
+                await dashboardPage();
+
+            } else {
+
+                me = null;
+                showAdminLogin();
+
             }
-        });
-    }
+
+        } catch (error) {
+
+            me = null;
+            showAdminLogin();
+
+        }
+    });
+}
+
+// ============================================================
+// START SCHOLARTRACK APPLICATION
+// ============================================================
+
+document.addEventListener('DOMContentLoaded', () => {
+
+    initializeAdminShortcut();
 
     init();
+
 });
